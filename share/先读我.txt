@@ -1,0 +1,8 @@
+AnyCam Desktop 轻量分享版 · Windows x64
+
+把整个 ZIP 解压到一个可写目录，再打开 AnyCam.exe。
+第一次使用，把同目录的 HANDOFF.md 发给能操作这台电脑的 AI，并复制下面这段话：
+
+请按 HANDOFF.md 帮我配置这份 AnyCam。先检查我电脑上已有的引擎、Python 和相机配置，选择可用的 NVIDIA 或 CPU 模式。运行环境检查后，用我提供的一张 DNG，在这份桌面程序中实际渲染并保存全尺寸 PNG，告诉我哪些功能已经能用。
+
+平时的操作方法见《使用说明.txt》。
