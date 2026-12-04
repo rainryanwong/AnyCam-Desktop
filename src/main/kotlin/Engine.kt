@@ -9,7 +9,7 @@ import javax.imageio.ImageIO
 import kotlin.math.max
 
 val lenses = linkedMapOf(12 to "Ultrawide", 23 to "Wide", 75 to "Telephoto", 120 to "Super Telephoto")
-val styles = linkedMapOf("m9" to "Leica M9", "m10r" to "Leica M10-R", "m240p" to "Leica M240P", "fuji" to "Fujifilm X100VI", "arri" to "ARRI LogC3")
+val styles = linkedMapOf("m9" to "Leica M9", "m10r" to "Leica M10-R", "m240p" to "Leica M240P", "fuji" to "Fujifilm X100VI", "arri" to "ARRI LogC3", "oppo" to "OPPO 大师模式")
 val films = "provia velvia astia classic_chrome reala_ace pro_neg_hi pro_neg_std classic_neg nostalgic_neg eterna bleach_bypass acros acros_ye acros_r acros_g monochrome monochrome_ye monochrome_r monochrome_g sepia".split(" ")
 val appDir = File(System.getProperty("application.dir") ?: File(System.getProperty("java.home")).parent).absoluteFile
 val configFile = File(appDir,"AnyCam.properties")
@@ -43,6 +43,7 @@ private fun pythonBuilder(args:List<String>):ProcessBuilder {
     builder.environment()["PYTHONIOENCODING"] = "utf-8"
     builder.environment()["ANYCAM_ADOBE_DIR"]=profiles.path
     builder.environment()["ANYCAM_ARRI_DIR"]=arriDir.path
+    config.getProperty("depthDir")?.takeIf { it.isNotBlank() }?.let { builder.environment()["ANYCAM_DEPTH_DIR"]=appPath(it).path }
     return builder
 }
 fun runPython(args:List<String>):String {
@@ -71,6 +72,28 @@ class Session {
         if(!script.exists()) javaClass.getResourceAsStream("/batch.py")!!.use { input -> script.outputStream().use(input::copyTo) }
         return BatchRenderer(dir,script,raw,selected)
     }
+    fun originalDetail(raw:File):Pair<ImageBitmap,String> {
+        val file=File.createTempFile("original-detail-", ".png", dir)
+        try {
+            val kind=runPython(listOf(helper.path,raw.path,file.path,"0")).trim().lineSequence().last()
+            val source=if(kind=="RAW") "RAW 解码预览" else "相机内嵌预览"
+            return ImageIO.read(file).toComposeImageBitmap() to source
+        } finally { file.delete() }
+    }
+    fun resultDetail(raw:File, shot:ResultImage):Pair<ImageBitmap,String> {
+        val hdr=shot.params["display"] in setOf("hdr","uhdr")
+        val name=listOfNotNull(styles[shot.style],shot.params["film"]?.let(::filmName),
+            shot.params["look"]?.takeIf { it.isNotBlank() }?.uppercase(),
+            if(hdr) "SDR 参考" else null).joinToString(" · ")
+        if(!shot.previewOnly && !hdr) return ImageIO.read(shot.file).toComposeImageBitmap() to name
+        val reference=File.createTempFile("detail-", ".png",dir)
+        try {
+            val params=if(hdr) shot.params+("display" to "sdr") else shot.params
+            runPython(listOf(entry.path,shot.style,"--raw",raw.path,"--dcp",shot.dcp.file.path,
+                "--device",checkedDevice(),"--out",reference.path)+renderOptions(params))
+            return ImageIO.read(reference).toComposeImageBitmap() to name
+        } finally {reference.delete()}
+    }
     fun inspect(raw: File): Pair<RawCamera, ImageBitmap?> {
         val thumb = File(dir, "camera.jpg")
         Files.deleteIfExists(thumb.toPath())
@@ -84,18 +107,18 @@ class Session {
     fun render(raw: File, selected: DcpProfile, style: String, params: Map<String,String>): ResultImage {
         val dcp = selected.file
         require(dcp.isFile && entry.isFile) { "找不到显影引擎或 DCP 配置。\n$entry\n$dcp" }
-        val file = File.createTempFile("render-", ".png", dir)
+        val file = File.createTempFile("render-", "."+outputExtension(params), dir)
         try {
             val args = mutableListOf(entry.path, style, "--raw", raw.path, "--dcp", dcp.path, "--device", checkedDevice(), "--out", file.path)
             args.addAll(renderOptions(params))
             val log = runPython(args)
-            val bitmap=if(style=="arri" && params["display"]=="hdr"){
+            val bitmap=if(params["display"] in setOf("hdr","uhdr")){
                 val reference=File.createTempFile("sdr-preview-", ".png", dir)
                 try {
                     val sdr=args.toMutableList()
                     sdr[sdr.indexOf("--display")+1]="sdr"
                     sdr[sdr.indexOf("--out")+1]=reference.path
-                    runPython(sdr+"--half-size")
+                    runPython(if(params["bokeh"]=="off") sdr+"--half-size" else sdr)
                     preview(reference)
                 } finally { reference.delete() }
             } else preview(file)
@@ -104,8 +127,11 @@ class Session {
     }
 }
 data class ResultImage(val file: File, val bitmap: ImageBitmap, val log: String, val style: String, val dcp: DcpProfile, val params: Map<String,String>, val previewOnly:Boolean=false)
+fun outputExtension(params:Map<String,String>)=if(params["display"]=="uhdr") "jpg" else "png"
 private fun renderOptions(params:Map<String,String>)=buildList {
     for((key,value) in params){
+        if(value.isEmpty() || (key.startsWith("bokeh-") && params["bokeh"]=="off")) continue
+        if(params["look"] in setOf("x7u","x8u") && key in setOf("tone","saturation","warmth","tint")) continue
         when(key){
             "mono" -> if(value=="on") add("--mono")
             "look" -> if(value.isNotEmpty()) {add("--look");add(value)}
@@ -132,10 +158,10 @@ class BatchRenderer(private val dir:File,script:File,raw:File,private val select
         return log
     }
     fun shot(style:String,params:Map<String,String>,small:Boolean):ResultImage {
-        val file=File.createTempFile("render-", ".png",dir)
+        val file=File.createTempFile("render-", if(small) ".png" else "."+outputExtension(params),dir)
         try {
             val log=write(file,style,params,small)
-            val bitmap=if(!small && params["display"]=="hdr"){
+            val bitmap=if(!small && params["display"] in setOf("hdr","uhdr")){
                 val reference=File.createTempFile("render-", ".png",dir)
                 try {write(reference,style,params,true);preview(reference)} finally {reference.delete()}
             } else preview(file)
@@ -151,7 +177,7 @@ class BatchRenderer(private val dir:File,script:File,raw:File,private val select
         }
     }
 }
-fun savePng(source: File, dest: File, replace: Boolean) {
+fun saveImage(source: File, dest: File, replace: Boolean) {
     val tmp = Files.createTempFile(dest.absoluteFile.parentFile.toPath(), ".anycam-", ".png")
     try {
         Files.copy(source.toPath(), tmp, StandardCopyOption.REPLACE_EXISTING)

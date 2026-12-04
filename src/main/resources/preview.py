@@ -35,18 +35,31 @@ def inspect(path, target, limit=1800):
     text_values = (tags.get(271), tags.get(272), tags.get(50708), tags.get(42036) or exif.get("LensModel"))
     encoded = [base64.b64encode(str(value or "").encode("utf-8")).decode("ascii") for value in text_values]
     print("\t".join(["DCPMETA", *encoded, str(actual), str(equivalent)]), flush=True)
+    detail = limit == 0
     try:
         with rawpy.imread(str(path)) as raw:
             thumb = raw.extract_thumb()
             img = Image.open(io.BytesIO(thumb.data)) if thumb.format == rawpy.ThumbFormat.JPEG else Image.fromarray(thumb.data)
+            if detail and min(img.size) < min(raw.sizes.width, raw.sizes.height) * 0.95:
+                Image.fromarray(raw.postprocess(use_camera_wb=True)).save(target)
+                print("RAW")
+                return
             transform = {2: 0, 3: 3, 4: 1, 5: 5, 6: 4, 7: 6, 8: 2}.get(orientation)
             if transform is not None:
                 img = img.transpose(Image.Transpose(transform))
+            if detail:
+                img.convert("RGB").save(target)
+                print("EMBEDDED")
+                return
             img.thumbnail((limit, limit))
             img.convert("RGB").save(target, quality=90)
     except (rawpy.LibRawNoThumbnailError, rawpy.LibRawUnsupportedThumbnailError):
         with rawpy.imread(str(path)) as raw:
-            img = Image.fromarray(raw.postprocess(half_size=True, use_camera_wb=True))
+            img = Image.fromarray(raw.postprocess(half_size=not detail, use_camera_wb=True))
+            if detail:
+                img.save(target)
+                print("RAW")
+                return
             img.thumbnail((limit, limit))
             img.save(target, quality=86)
 

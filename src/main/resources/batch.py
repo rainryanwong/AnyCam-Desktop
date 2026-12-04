@@ -1,5 +1,6 @@
-"""Desktop batch adapter for AnyCam v1.2. Full exports use the upstream runners."""
+"""Desktop batch adapter for AnyCam v1.3. Full exports use the upstream runners."""
 import base64
+from contextlib import redirect_stdout
 import sys
 import traceback
 from dataclasses import replace
@@ -21,8 +22,19 @@ frame = cli.load_raw(raw, half_size=False)
 
 
 @lru_cache(maxsize=1)
-def full_frame(level):
-    return replace(frame, cam_rgb=cli.denoise_np(frame.cam_rgb, level, dev))
+def full_frame(key):
+    level, character, lens, aperture, focus, depth = key
+    rgb = cli.denoise_np(frame.cam_rgb, level, dev)
+    if character != "off":
+        from anycam.core import bokeh
+        from anycam.core.depth import estimate_depth, read_focal_35mm
+        focal = read_focal_35mm(raw)
+        if depth in ("s", "b", "l", "h"):
+            distances = estimate_depth(cli.orient_np(rgb, frame.flip), frame.wb, focal or 23.0, depth, dev)
+        else:
+            distances = np.load(depth)
+        rgb, _ = bokeh.apply(rgb, frame.flip, frame.wb, distances, character, lens, focus, dev, aperture, focal)
+    return replace(frame, cam_rgb=rgb)
 
 
 @lru_cache(maxsize=2)
@@ -56,9 +68,14 @@ def arri_base(level, ev):
 def render(mode, dest, argv):
     args = parser.parse_args([argv[0], "--raw", str(raw), "--dcp", str(dcp), "--device", device, *argv[1:]])
     small = mode == "preview"
-    f = small_frame(args.denoise) if small else full_frame(args.denoise)
+    key = (args.denoise, args.bokeh, args.bokeh_lens, args.bokeh_fnum, args.bokeh_focus, args.bokeh_depth)
+    if args.engine == "oppo":
+        if small:
+            args.display = "sdr"
+        args.out_space = "srgb" if args.display == "sdr" else "p3"
+    f = small_frame(key) if small else full_frame(key)
     if small and args.engine == "arri":
-        lc, display, root = arri_base(args.denoise, args.ev)
+        lc, display, root = arri_base(key, args.ev)
         if args.look:
             lc = arri.apply_cube_t(lc, arri.cube_t(arri.find_look(root, args.look), dev))
         d = arri.apply_cube_t(lc, display)
@@ -67,7 +84,16 @@ def render(mode, dest, argv):
         desc = f"look={args.look or 'standard'} SDR preview"
     else:
         out, desc, _ = cli.RUNNERS[args.engine](args, f, dev)
-    if not small and args.engine == "arri" and args.display == "hdr":
+    if args.engine == "oppo":
+        from anycam.engines import oppo
+        pixels, gain = out
+        if args.display == "uhdr":
+            cli.save_uhdr_jpeg(pixels, gain, Path(dest), gain_map_max=oppo.GAIN_MAP_MAX_LOG2, icc_profile=cli.build_p3_icc())
+        elif args.display == "hdr":
+            cli.save_png16_cicp(pixels, Path(dest), primaries=12, transfer=18)
+        else:
+            cli.save_output(pixels, Path(dest))
+    elif not small and args.engine == "arri" and args.display == "hdr":
         cli.save_png16_cicp(out, Path(dest), primaries=12, transfer=16)
     else:
         cli.save_output(out, Path(dest))
@@ -77,7 +103,7 @@ def render(mode, dest, argv):
 for line in sys.stdin:
     try:
         mode, dest, *argv = [base64.b64decode(v).decode() for v in line.rstrip("\r\n").split("\t")]
-        with torch.no_grad():
+        with redirect_stdout(sys.stderr), torch.no_grad():
             message = render(mode, dest, argv)
         status = "OK"
     except (Exception, SystemExit):

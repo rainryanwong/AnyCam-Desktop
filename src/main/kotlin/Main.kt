@@ -46,6 +46,7 @@ private fun studio(args:Array<String>) = application {
         val win=window
         val scope=rememberCoroutineScope()
         var raw by remember { mutableStateOf<File?>(null) }
+        var detailPhoto by remember { mutableStateOf<DetailRequest?>(null) }
         var camera by remember { mutableStateOf<ImageBitmap?>(null) }
         val results=remember { mutableStateMapOf<String,ResultImage>() }
         val filmBatch=remember { mutableStateMapOf<String,ResultImage>() }
@@ -86,6 +87,12 @@ private fun studio(args:Array<String>) = application {
             if(!file.isFile || !file.extension.equals("dng",true)) { status="请选择一张 DNG 原片";return }
             job("正在读取原片…") {
                 (results.values + filmBatch.values + lookBatch.values).map { it.file }.distinct().forEach { it.delete() }; filmBatch.clear(); lookBatch.clear(); results.clear(); comparison=Comparison.NONE;camera=null;showResult=false;raw=file;metadata=null;selected=null;manual=false;saved=null;detail=""
+                settings.values.forEach { options ->
+                    if(options["bokeh-depth"] !in setOf("s","b","l","h")){
+                        options["bokeh-depth"]="s"
+                        options["bokeh"]="off"
+                    }
+                }
                 val (detected,bitmap)=withContext(Dispatchers.IO){session.inspect(file)}
                 metadata=detected;camera=bitmap
                 selected=matchProfile(detected,profilesNow())
@@ -191,6 +198,7 @@ private fun studio(args:Array<String>) = application {
                         return try { withContext(Dispatchers.IO){worker?.shot(id,variant,small) ?: session.render(file,lens,id,variant)} }
                             catch(e:Exception){throw IllegalStateException("$label 失败：${e.message}",e)}
                     }
+                    val failures=mutableListOf<String>()
                     for ((index,entry) in queue.entries.withIndex()){
                         val (id,selection)=entry
                         val variant=when{
@@ -200,7 +208,15 @@ private fun studio(args:Array<String>) = application {
                         }
                         val browsing=selection!=variant
                         val label=if(all) "渲染 ${index+1}/${queue.size} · ${styles[id]}" else "正在渲染 · ${styles[id]}"
-                        val next=renderShot(id,variant,label,browsing)
+                        val next=try { renderShot(id,variant,label,browsing) } catch(e:IllegalStateException){
+                            if(!all) throw e
+                            failures+=e.message.orEmpty()
+                            results.remove(id)?.file?.delete()
+                            val failedGroup=when(id){"fuji"->filmBatch;"arri"->lookBatch;else->null}
+                            failedGroup?.values?.forEach { it.file.delete() }
+                            failedGroup?.clear()
+                            continue
+                        }
                         val previous=results.put(id,next)
                         val group=when(id){"fuji"->filmBatch;"arri"->lookBatch;else->null}
                         if(group!=null){
@@ -211,9 +227,9 @@ private fun studio(args:Array<String>) = application {
                         previous?.file?.delete()
                         showResult=true;saved=null;detail=next.log
                     }
-                    if(all) comparison=Comparison.GRID
-                    val remainingFilms=ArrayDeque(if(fujiAll) films.drop(1) else emptyList())
-                    val remainingLooks=ArrayDeque(if(arriAll) arriLooks.keys.filter(String::isNotEmpty) else emptyList())
+                    if(all && results.isNotEmpty()) comparison=Comparison.GRID
+                    val remainingFilms=ArrayDeque(if(fujiAll && "fuji" in results) films.drop(1) else emptyList())
+                    val remainingLooks=ArrayDeque(if(arriAll && "arri" in results) arriLooks.keys.filter(String::isNotEmpty) else emptyList())
                     var count=0
                     preferred=""
                     fillingFilms=fujiAll || arriAll
@@ -237,9 +253,11 @@ private fun studio(args:Array<String>) = application {
                             operation(requireNotNull(worker))
                         }
                     }
+                    if(failures.isNotEmpty()) detail=failures.joinToString("\n\n")
                     status=when{
+                        failures.isNotEmpty() -> "已完成 ${results.size}/${queue.size} 种风格 · 查看运行详情"
                         fillingFilms -> "风格预览已完成 · 选中后可保存全尺寸"
-                        all -> "五种风格已完成 · 点一张放大"
+                        all -> "六种风格已完成 · 点一张放大"
                         else -> "渲染完成 · "+detail.substringAfter("device=").lineSequence().first().trim()
                     }
                 }finally{
@@ -277,14 +295,15 @@ private fun studio(args:Array<String>) = application {
         fun save(){
             val image=result ?: return
             val file=raw ?: return
-            val dialog=FileDialog(win,"保存 PNG 成片",FileDialog.SAVE)
+            val ext=outputExtension(image.params)
+            val dialog=FileDialog(win,"保存 ${ext.uppercase()} 成片",FileDialog.SAVE)
             dialog.directory=saved?.parent ?: raw?.parent
-            val suffix=if(image.style=="arri") "_"+listOfNotNull(image.params["look"]?.takeIf { it.isNotEmpty() },image.params["display"]).joinToString("_") else image.params["film"]?.let { "_$it" }.orEmpty()
-            dialog.file="${raw?.nameWithoutExtension}_${image.style}${suffix}.png"
+            val suffix=if(image.style in setOf("arri","oppo")) "_"+listOfNotNull(image.params["look"]?.takeIf { it.isNotEmpty() },image.params["display"]).joinToString("_") else image.params["film"]?.let { "_$it" }.orEmpty()
+            dialog.file="${raw?.nameWithoutExtension}_${image.style}${suffix}.$ext"
             dialog.isVisible=true
             val chosen=dialog.files.firstOrNull();dialog.dispose()
             if(chosen==null) return
-            val dest=if(chosen.extension.equals("png",true)) chosen else File(chosen.path+".png")
+            val dest=if(chosen.extension.equals(ext,true)) chosen else File(chosen.path+".$ext")
             val replace=dest.exists()
             val previousStatus=status
             suspend fun writeSelected(worker:BatchRenderer?){
@@ -298,13 +317,13 @@ private fun studio(args:Array<String>) = application {
                         if(!confirmed){status=previousStatus;return}
                     }
                     withContext(Dispatchers.IO){
-                        if(!image.previewOnly) savePng(image.file,dest,replace)
+                        if(!image.previewOnly) saveImage(image.file,dest,replace)
                         else{
-                            val tmp=File.createTempFile("render-", ".png",session.dir)
+                            val tmp=File.createTempFile("render-", "." + ext,session.dir)
                             try{
                                 if(worker!=null) worker.write(tmp,image.style,image.params,false)
                                 else session.batch(file,image.dcp).use { it.write(tmp,image.style,image.params,false) }
-                                savePng(tmp,dest,replace)
+                                saveImage(tmp,dest,replace)
                             }finally{tmp.delete()}
                         }
                     }
@@ -345,6 +364,7 @@ private fun studio(args:Array<String>) = application {
             params.toMap()+("film" to current.params.getValue("film")) else if(style=="arri" && params["look"]=="all" && availableLooks.isNotEmpty() && current!=null) params.toMap()+("look" to current.params.getValue("look")) else params
         val stale=current!=null && (current.style!=style || current.dcp!=selected || current.params!=expected)
         MiuixTheme(colors=lightColorScheme()) {
+            detailPhoto?.let { PhotoDetail(it,session){ detailPhoto=null } }
             if(picker) DcpPicker(catalog.orEmpty(),metadata,selected,{picker=false}) {
                 selected=it;manual=true;picker=false;status="已手动选择 · ${it.sourceName}"
             }
@@ -372,7 +392,7 @@ private fun studio(args:Array<String>) = application {
                                 viewStyle(if(style in results) style else styles.keys.first { it in results })
                                 comparison=Comparison.PAIR
                             }.padding(7.dp)){Label("原图对比",12,paper)}
-                            if(results.keys.containsAll(styles.keys)) Box(Modifier.clip(shape).background(if(comparison==Comparison.GRID) Color(0xff354644) else dark).clickable(enabled=canBrowse){comparison=Comparison.GRID;showResult=true}.padding(7.dp)){Label("六图对比",12,paper)}
+                            if(results.size>=2) Box(Modifier.clip(shape).background(if(comparison==Comparison.GRID) Color(0xff354644) else dark).clickable(enabled=canBrowse){comparison=Comparison.GRID;showResult=true}.padding(7.dp)){Label(if(results.size==6) "七图对比" else "多图对比",12,paper)}
                             listOf(false to "相机原片",true to "渲染成片").forEach { (isResult,title)->
                                 val active=comparison==Comparison.NONE && showResult==isResult
                                 Box(Modifier.clip(shape).background(if(active) Color(0xff354644) else dark)
@@ -383,7 +403,8 @@ private fun studio(args:Array<String>) = application {
                         Box(Modifier.fillMaxWidth().weight(1f).padding(vertical=12.dp),contentAlignment=Alignment.Center){
                             val bitmap=if(showResult) result?.bitmap else camera
                             if(comparison==Comparison.GRID) Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                                (listOf("original" to "原图") + styles.toList()).chunked(3).forEach { row ->
+                                val columns=if(results.size==6) 4 else 3
+                                (listOf("original" to "原图") + styles.filterKeys { it in results }.toList()).chunked(columns).forEach { row ->
                                     Row(Modifier.fillMaxWidth().weight(1f),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                                         row.forEach { (id,title) ->
                                             val original=id=="original"
@@ -391,8 +412,8 @@ private fun studio(args:Array<String>) = application {
                                             val tile=if(original) camera else shot?.bitmap
                                             Column(Modifier.weight(1f).fillMaxHeight().clip(shape).background(Color(0xff243033))
                                                 .clickable(enabled=canBrowse && tile!=null){
-                                                    if(original){comparison=Comparison.NONE;showResult=false}
-                                                    else viewStyle(id)
+                                                    if(!original) viewStyle(id)
+                                                    raw?.let { detailPhoto=DetailRequest(it,original,shot) }
                                                 }.padding(6.dp)){
                                                 Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center){
                                                     if(tile!=null) Image(tile,title,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
@@ -400,24 +421,26 @@ private fun studio(args:Array<String>) = application {
                                                 }
                                                 val caption=when(id){
                                                     "fuji" -> title+" · "+filmName(shot!!.params.getValue("film"))
+                                                    "oppo" -> title+" · "+shot!!.params.getValue("look").uppercase()
                                                     "arri" -> title+" · "+shot!!.params.getValue("look").ifEmpty { shot.params.getValue("display").uppercase() }
                                                     else -> title
                                                 }
                                                 Label(caption,13,paper,true)
                                             }
                                         }
+                                        repeat(columns-row.size){Spacer(Modifier.weight(1f))}
                                     }
                                 }
                             } else if(comparison==Comparison.PAIR || bitmap!=null) {
                                 Row(Modifier.fillMaxSize(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                                     if(comparison==Comparison.PAIR) Column(Modifier.weight(1f).fillMaxHeight()){
                                         Label("原图 · DNG 原片预览",13,paper,true)
-                                        camera?.let { Image(it,"原图",Modifier.weight(1f).fillMaxWidth(),contentScale=ContentScale.Fit) }
+                                        camera?.let { Image(it,"点击查看原图细节",Modifier.weight(1f).fillMaxWidth().clickable { raw?.let { f->detailPhoto=DetailRequest(f,true,result) } },contentScale=ContentScale.Fit) }
                                     }
                                     Column(Modifier.weight(1f).fillMaxHeight()){
                                         if(comparison==Comparison.PAIR) Label("成片 · ${styles[style]}",13,paper,true)
                                         Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center){
-                                if(bitmap!=null && (comparison!=Comparison.PAIR || result!=null)) Image(bitmap,if(showResult) "渲染成片" else "相机原片",Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
+                                if(bitmap!=null && (comparison!=Comparison.PAIR || result!=null)) Image(bitmap,if(showResult) "渲染成片" else "点击查看原图细节",Modifier.fillMaxSize().clickable { raw?.let { f->detailPhoto=DetailRequest(f,!showResult || comparison==Comparison.PAIR,if(showResult) result else null) } },contentScale=ContentScale.Fit)
                                 else Label("请先渲染此风格",14,paper)
                                 if(showResult && result!=null && results.size>1){
                                     for(step in listOf(-1,1)){
@@ -449,8 +472,8 @@ private fun studio(args:Array<String>) = application {
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
                             Column(Modifier.weight(1f)){
                                 Label(raw?.name ?: "尚未导入照片",14,paper,true)
-                                Label(if(comparison==Comparison.GRID) "点选照片放大查看" else if(showResult && current!=null) "${styles[current.style]}   /   ${current.dcp.displayName}   /   "+if(stale) "上次渲染 · 参数已改" else if(current.params["display"]=="hdr") "SDR 参考预览 · HDR 成片" else if(current.previewOnly && style=="arri") arriLooks[current.params["look"]].orEmpty()+" · 快速预览" else if(current.previewOnly) "快速预览 · 保存全尺寸" else "全尺寸 PNG"
-                                    else if(raw!=null) "DNG   /   原片预览" else "小米 14 Ultra   /   DNG",12,Color(0xffa6bbb5))
+                                Label(if(comparison==Comparison.GRID) "点选照片放大查看" else if(showResult && current!=null) "${styles[current.style]}   /   ${current.dcp.displayName}   /   "+if(stale) "上次渲染 · 参数已改" else if(current.params["display"] in setOf("hdr","uhdr")) "SDR 参考预览 · HDR 成片" else if(current.previewOnly && style=="arri") arriLooks[current.params["look"]].orEmpty()+" · 快速预览" else if(current.previewOnly) "快速预览 · 保存全尺寸" else "全尺寸 PNG"
+                                    else if(raw!=null) "点击原片查看细节" else "小米 14 Ultra   /   DNG",12,Color(0xffa6bbb5))
                             }
                             val grid=comparison==Comparison.GRID
                             for(id in listOf("fuji","arri")){

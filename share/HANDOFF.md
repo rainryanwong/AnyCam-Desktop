@@ -8,14 +8,14 @@
 
 ## 2. 在新机器安装上游
 
-这个桌面适配器，包括批量预览，基于上游 AnyCam v1.2.0，验证过的提交为 `8405aad0bfefb22769e21932a8dc467a025ec974`。先核对版本。新安装的示例布局为 EXE 旁的 engine/source 和 engine/.venv。在解压目录打开 PowerShell，以下命令用于尚无对应环境的机器。
+这个桌面适配器，包括批量预览，基于上游 AnyCam v1.3.0，验证过的提交为 `1caf8fac9f55d2f6be08cb7f484548eb694457a2`。先核对版本。新安装的示例布局为 EXE 旁的 engine/source 和 engine/.venv。在解压目录打开 PowerShell，以下命令用于尚无对应环境的机器。
 
 ~~~powershell
 $studio = (Resolve-Path .).Path
 $engineHome = Join-Path $studio 'engine'
 New-Item -ItemType Directory -Force $engineHome | Out-Null
 git clone https://github.com/benbaobaoshigemi/AnyCam.git (Join-Path $engineHome 'source')
-git -C (Join-Path $engineHome 'source') switch --detach 8405aad0bfefb22769e21932a8dc467a025ec974
+git -C (Join-Path $engineHome 'source') switch --detach 1caf8fac9f55d2f6be08cb7f484548eb694457a2
 git -C (Join-Path $engineHome 'source') rev-parse HEAD
 ~~~
 
@@ -37,7 +37,7 @@ $py = Join-Path $engineHome '.venv/Scripts/python.exe'
 & $py -m pip check
 ~~~
 
-[PyTorch 安装选择器](https://pytorch.org/get-started/locally/) · [固定版本上游交接文档](https://github.com/benbaobaoshigemi/AnyCam/blob/8405aad0bfefb22769e21932a8dc467a025ec974/FORAGENT.md)
+[PyTorch 安装选择器](https://pytorch.org/get-started/locally/) · [固定版本上游交接文档](https://github.com/benbaobaoshigemi/AnyCam/blob/1caf8fac9f55d2f6be08cb7f484548eb694457a2/FORAGENT.md)
 
 ## 3. 配置 AnyCam.properties
 
@@ -58,16 +58,17 @@ $py = Join-Path $engineHome '.venv/Scripts/python.exe'
 
 DNG 需要匹配拍摄相机和镜头的源 DCP。用软件的「导入配置」导入 .dcp 或 ZIP，保存在当前用户的 %LOCALAPPDATA%/AnyCam/DCP。无法可靠自动匹配时使用「选择 DCP」。小米 14 Ultra 默认从 profiles 下找 Xiaomi 14 Ultra Rear 加上 Ultrawide、Wide、Telephoto 或 Super Telephoto，再加 Camera Adobe Standard.dcp，各词间有空格。
 
-徕卡和富士另外需要目标机的 Adobe Standard。下列文件应直接放在 profiles 中。这与用户导入的源配置库用途不同。
+徕卡、富士和 OPPO 另外需要目标机的 Adobe Standard。下列文件应直接放在 profiles 中。这与用户导入的源配置库用途不同。
 
 | 风格 | 文件 |
 |---|---|
+| OPPO 大师模式 | OPPO Find X9 Ultra wide camera 23mm f1.5 Adobe Standard.dcp |
 | M9 | M9 Digital Camera Adobe Standard.dcp |
 | M10-R | LEICA M10-R Adobe Standard.dcp |
 | M240P | LEICA M (Typ 240) Adobe Standard.dcp |
 | X100VI | Fujifilm X100VI Adobe Standard.dcp |
 
-可以复用已安装的 Adobe 文件，也可从 Adobe DNG Converter 获取。ARRI 使用源 DCP 和官方 LogC3 资源。SDR 需要 LUTs/ARRI_LogC3-to-Gamma24_Rec709_D65-Classic_33.cube；HDR 还需要 LUTs/ARRI_LogC3-to-St2084_2K_P3-D65_DW203_v2_65.cube。桌面 HDR 提供 SDR 参考图，所以两个显示 LUT 都要有。87 款额外风格使用 LogC3 log-to-log .cube，直接放在 LookLibrary 中，保留四位编号和原文件名。只验收一种风格时可先准备相应资源；六图模式需要五个引擎对应资源齐备。
+可以复用已安装的 Adobe 文件，也可从 Adobe DNG Converter 获取。ARRI 使用源 DCP 和官方 LogC3 资源。SDR 需要 LUTs/ARRI_LogC3-to-Gamma24_Rec709_D65-Classic_33.cube；HDR 还需要 LUTs/ARRI_LogC3-to-St2084_2K_P3-D65_DW203_v2_65.cube。桌面 HDR 提供 SDR 参考图，所以两个显示 LUT 都要有。87 款额外风格使用 LogC3 log-to-log .cube，直接放在 LookLibrary 中，保留四位编号和原文件名。只验收一种风格时可先准备相应资源；七图模式需要六个引擎对应资源齐备。
 
 [Adobe DNG Converter](https://helpx.adobe.com/camera-raw/using/adobe-dng-converter.html) · [ARRI 显示 LUT](https://www.arri.com/en/software/postproduction-software/legacy/lut-generator) · [ARRI Look Library](https://www.arri.com/en/software/previs-software/image-comparison-tool-looks)
 
@@ -83,11 +84,15 @@ $p.ExitCode
 Get-Content -LiteralPath $report -Raw -Encoding UTF8 | ConvertFrom-Json | Format-List
 ~~~
 
-runtime=ok 和退出码 0 表示指定解释器可导入运行依赖和五个引擎，并在所选设备完成实际张量运算。runtimeDetail 给出设备或错误。运行环境不完整时退出码为 1。DCP、ARRI 文件有独立 present/missing 状态，Look 数量另列，不影响核心环境退出码。缺少报告时先排查 EXE 路径和输出目录权限。
+runtime=ok 和退出码 0 表示指定解释器可导入运行依赖和六个引擎，并在所选设备完成实际张量运算。runtimeDetail 给出设备或错误。运行环境不完整时退出码为 1。DCP、ARRI 文件有独立 present/missing 状态，Look 数量另列，不影响核心环境退出码。缺少报告时先排查 EXE 路径和输出目录权限。
 
 ## 6. 实际验收
 
 1. 启动这份解压的 EXE，使用经过用户允许的本地 DNG，核对源 DCP。也可以将该 DNG 的完整路径作为 EXE 第一个参数打开。
 2. 点击「单张渲染」，在「运行详情」核对风格、配置及实际设备。点击「保存成片…」，选择一个新文件名，读取输出 PNG 的真实像素尺寸。
-3. 五种资源齐备时点「全部渲染」检查六图。批量走独立适配器，单张出图不能代替这一步。还可将富士或 ARRI 切到「全部预览」，打开一款再保存全尺寸。
+3. 六种风格资源齐备时点「全部渲染」检查七图。批量走独立适配器，单张出图不能代替这一步。还可将富士或 ARRI 切到「全部预览」，打开一款再保存全尺寸。
 4. 汇报 EXE 和配置的绝对位置、上游提交、CPU/GPU、诊断报告、实际保存的图片路径和尺寸。列出未测试以及缺少资源的风格。若只完成了命令行验证，明确说明。
+
+## 可选景深虚化
+
+所有引擎均可单独开启景深。安装 opencv-python-headless。使用自动估深时另按 [Depth Pro 2 官方说明](https://github.com/apple-aiml-research/ml-depth-pro-2) 安装模型代码与依赖，在 AnyCam.properties 设 depthDir 指向权重根目录。默认 S 模型的 config.json 与 model.safetensors 放在该目录下的 DepthPro2-S 中。也可选择与当前照片方向一致、单位为米的二维 .npy 深度图。普通渲染无需模型。

@@ -50,7 +50,9 @@ val shape = RoundedCornerShape(12.dp)
 fun optionMap(vararg pairs:Pair<String,String>) = linkedMapOf(*pairs)
 fun numbers(range:IntRange) = range.associate { it.toString() to if(it>0) "+$it" else "$it" }
 fun defaults(style:String) = mutableMapOf("ev" to "0","denoise" to "off").apply {
-    if(style=="arri") putAll(mapOf("display" to "sdr","look" to ""))
+    putAll(mapOf("bokeh" to "off","bokeh-lens" to "50","bokeh-fnum" to "","bokeh-focus" to "","bokeh-depth" to "s"))
+    if(style=="oppo") putAll(mapOf("look" to "x9u","display" to "sdr","wb" to "camera","lmt" to "auto","tone" to "0","saturation" to "0","warmth" to "0","tint" to "0","lux" to "200"))
+    else if(style=="arri") putAll(mapOf("display" to "sdr","look" to ""))
     else if(style=="fuji") putAll(mapOf("film" to "provia","grain" to "off","grain-size" to "small","dr" to "100","color" to "0","highlight" to "0","shadow" to "0"))
     else {
         putAll(mapOf("mono" to "off","contrast" to "0","saturation" to "0","wb" to if(style=="m9") "auto" else "camera"))
@@ -61,7 +63,18 @@ fun defaults(style:String) = mutableMapOf("ev" to "0","denoise" to "off").apply 
     @Composable fun field(key:String,title:String,options:Map<String,String>) {
         Choice(title, p.getValue(key), options, enabled){p[key]=it}
     }
-    if(style=="arri"){
+    if(style=="oppo"){
+        field("look","大师风格",optionMap("x9u" to "Find X9 Ultra","x8u" to "Find X8 Ultra","x7u" to "Find X7 Ultra"))
+        field("display","输出",optionMap("sdr" to "标准 PNG","uhdr" to "Ultra HDR JPEG","hdr" to "HLG · 16 位 PNG"))
+        field("wb","白平衡",optionMap("camera" to "沿用原片","3200K" to "3200 K","5200K" to "5200 K","6500K" to "6500 K"))
+        field("lmt","场景色彩",mapOf("auto" to "自动")+(0..5).associate { "$it" to "方案 $it" })
+        field("lux","场景亮度指数",listOf(50,100,200,280,320,400).associate { "$it" to "$it" })
+        if(p["look"]=="x9u"){
+            val levels=(-100..100 step 10).associate { "$it" to "$it" }
+            field("tone","影调",levels);field("saturation","饱和度",levels)
+            field("warmth","冷暖",levels);field("tint","青品偏移",levels)
+        }
+    } else if(style=="arri"){
         field("look","电影风格",mapOf("all" to "全部预览")+arriLooks)
         field("display","输出",optionMap("sdr" to "标准 SDR","hdr" to "HDR · 16 位 PNG"))
         if(p["display"]=="hdr") Label("窗口显示 SDR 参考图，保存为 HDR 成片。",12,subtle)
@@ -93,6 +106,26 @@ fun defaults(style:String) = mutableMapOf("ev" to "0","denoise" to "off").apply 
     Box(Modifier.fillMaxWidth().height(1.dp).background(mist))
     Spacer(Modifier.height(8.dp))
     field("ev","曝光补偿",(-6..6).associate { val n=it/2.0; (if(it==0) "0" else n.toString()) to ((if(n>0) "+" else "")+n+" EV") })
+    val characters=optionMap("off" to "关闭","clean" to "圆润","creamy" to "奶油","soap" to "肥皂泡","nisen" to "二线性","cateye" to "猫眼","onion" to "洋葱圈","blades" to "七叶光圈","summilux" to "Summilux 50 mm","swirl" to "旋焦 50 mm","soft" to "柔焦 85 mm","stf" to "STF 135 mm")
+    Choice("景深虚化",p.getValue("bokeh"),characters,enabled){p["bokeh"]=it;p["bokeh-fnum"]=""}
+    if(p["bokeh"]!="off"){
+        val fixed=p["bokeh"] in listOf("summilux","swirl","soft","stf")
+        if(!fixed) field("bokeh-lens","虚拟焦距",listOf(35,50,85,135).associate { "$it" to "$it mm" })
+        val minAperture=when(p["bokeh"]){"summilux","swirl"->1.4;"soft","stf"->2.8;else->0.7}
+        field("bokeh-fnum","光圈",mapOf("" to "镜头默认")+listOf(0.7,1.0,1.4,1.8,2.0,2.8,4.0,5.6,8.0,11.0,16.0,22.0).filter { it>=minAperture }.associate { "$it" to "f/$it" })
+        field("bokeh-focus","对焦距离",mapOf("" to "自动")+listOf(0.5,1.0,1.5,2.0,3.0,5.0,10.0).associate { "$it" to "$it 米" })
+        val depth=p.getValue("bokeh-depth")
+        val models=optionMap("s" to "自动估深 · S","b" to "自动估深 · B","l" to "自动估深 · L","h" to "自动估深 · H+")
+        if(depth !in models) models[depth]=java.io.File(depth).name
+        models["file"]="选择深度图 .npy…"
+        Choice("深度来源",depth,models,enabled){value ->
+            if(value!="file") p["bokeh-depth"]=value
+            else {
+                val picker=javax.swing.JFileChooser().apply { fileFilter=javax.swing.filechooser.FileNameExtensionFilter("米制深度图 (*.npy)","npy") }
+                if(picker.showOpenDialog(null)==javax.swing.JFileChooser.APPROVE_OPTION) p["bokeh-depth"]=picker.selectedFile.absolutePath
+            }
+        }
+    }
     field("denoise","降噪",optionMap("off" to "关闭","low" to "低","medium" to "中","high" to "高"))
 }
 

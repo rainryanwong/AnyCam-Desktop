@@ -9,7 +9,7 @@ val phoneImports: Path get() = Path.of(System.getProperty("java.home")).toRealPa
 private val sessionName = Regex("AnyCam-[0-9]+")
 private val importedDir = Regex("DNG-[0-9]+")
 private val thumbnail = Regex("thumb-[0-9a-f]{64}\\.jpg")
-private val renderName = Regex("render-[0-9]+\\.png")
+private val renderName = Regex("render-[0-9]+\\.(png|jpg)")
 private fun plainDir(path:Path) = Files.isDirectory(path,NOFOLLOW_LINKS) && path.toRealPath()==path.toAbsolutePath().normalize()
 private fun entries(path:Path):List<Path> = Files.newDirectoryStream(path).use { it.toList() }
 fun mib(bytes:Long) = "%.1f MiB".format(bytes / 1048576.0)
