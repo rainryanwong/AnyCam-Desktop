@@ -1,5 +1,7 @@
 # AnyCam Desktop · RAW 显影室
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
 适用于 Windows x64 的中文 RAW 桌面工具。打开手机或相机拍摄的 DNG，选择徕卡 M9、M10-R、M240P、富士 X100VI、ARRI LogC3 或 OPPO 大师模式 显影。支持从手机选择原片、导入镜头 DCP、原图与成片对照、七图对比、原图与成片联动缩放和全尺寸导出。
 
 ## 下载与使用
@@ -23,3 +25,7 @@ Windows x64，JDK 21。在仓库根目录运行 Gradle Wrapper：
 ~~~
 
 构建输出位于 dist，应用目录位于 build/desktop/main/app/AnyCam。仓库 releases/v1.3.0 目录保留此版本已经打包的 Windows 成品。
+
+## 许可协议
+
+本项目原创代码与文档采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) 协议发布（基于 [the-shop/mitnc](https://github.com/the-shop/mitnc)）；上游显影引擎（AnyCam）及第三方依赖组件仍保留其原有版权与许可。
